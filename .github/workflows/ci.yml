@@ -94,8 +94,9 @@ jobs:
 
   # A macOS DMG to try without a release: built for pull requests and manual runs (not on every
   # push to main; a universal release build takes a while), downloadable from the run's
-  # "Artifacts" for 7 days. Same app as the release minus the updater bundle (no signing key
-  # needed); Gatekeeper treats it like the released DMG ("Open Anyway"). To diagnose the UI, add
+  # "Artifacts" for 7 days. Same app as the release minus the updater bundle (no updater key
+  # needed), signed with the same certificate (see .github/scripts/macos-signing.sh); Gatekeeper
+  # treats it like the released DMG ("Open Anyway"). To diagnose the UI, add
   # `--features devtools` below: the Web Inspector then opens at start.
   dmg-macos:
     name: macOS test DMG
@@ -116,11 +117,24 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - run: npm ci
         working-directory: ui
+      - name: Code signing certificate
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: bash .github/scripts/macos-signing.sh
       - name: Universal DMG (Apple Silicon + Intel)
         working-directory: apps/callout-app
         run: >
           npx --yes @tauri-apps/cli@2.12.4 build --target universal-apple-darwin --bundles dmg
           --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Show the app's code identity
+        shell: bash
+        run: |
+          # "cdhash H…" = ad-hoc (changes every build); "certificate root = H…" = stable identity.
+          codesign -d -r- target/universal-apple-darwin/release/bundle/macos/CallOut.app
+          codesign -dv target/universal-apple-darwin/release/bundle/macos/CallOut.app 2>&1 | grep -E "Identifier|Authority|Signature|TeamIdentifier"
       - uses: actions/upload-artifact@v7
         with:
           name: CallOut-macOS-${{ github.event.pull_request.head.sha || github.sha }}

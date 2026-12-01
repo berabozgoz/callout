@@ -83,10 +83,13 @@ jobs:
     # (CallOut.app.tar.gz + signature). Runs after the Windows job, which creates the release and
     # latest.json; tauri-action adds the macOS entries to that latest.json (running both at once
     # could lose one side's entries).
-    # Ad-hoc signed ("-" in tauri.macos.conf.json): no Apple Developer ID yet. To sign and notarize,
-    # add the secrets APPLE_CERTIFICATE (base64 .p12), APPLE_CERTIFICATE_PASSWORD,
-    # APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD (app-specific) and APPLE_TEAM_ID, and pass
-    # them in the tauri-action step's env below.
+    # Signed with the self-signed "CallOut Code Signing" certificate (secrets APPLE_CERTIFICATE,
+    # APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY; see .github/scripts/macos-signing.sh), so
+    # every release has the same code identity and macOS keeps the permissions across updates.
+    # Without the secrets it falls back to ad-hoc ("-" in tauri.macos.conf.json). Not notarized: no
+    # Apple Developer ID yet. With one, its certificate replaces the self-signed one and the
+    # secrets APPLE_ID, APPLE_PASSWORD (app-specific) and APPLE_TEAM_ID go into the tauri-action
+    # step's env below for notarization (APPLE_CERTIFICATE can then go there directly too).
     runs-on: macos-latest
     needs: windows
     steps:
@@ -111,6 +114,13 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - run: npm ci
         working-directory: ui
+      - name: Code signing certificate
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: bash .github/scripts/macos-signing.sh
       - name: Tauri app (universal DMG)
         uses: tauri-apps/tauri-action@v0
         env:
@@ -125,6 +135,13 @@ jobs:
           releaseName: "CallOut ${{ github.ref_name }}"
           releaseDraft: false
           prerelease: false
+      - name: Show the app's code identity
+        shell: bash
+        continue-on-error: true # information only; the release is already uploaded
+        run: |
+          # "cdhash H…" = ad-hoc (changes every build); "certificate root = H…" = stable identity.
+          codesign -d -r- target/universal-apple-darwin/release/bundle/macos/CallOut.app
+          codesign -dv target/universal-apple-darwin/release/bundle/macos/CallOut.app 2>&1 | grep -E "Identifier|Authority|Signature|TeamIdentifier"
 
   linux-server:
     # Built against an older glibc so it runs on any Ubuntu 22.04+ / Debian 12+ VPS.
