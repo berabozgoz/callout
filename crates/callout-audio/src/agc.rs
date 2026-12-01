@@ -29,10 +29,63 @@
 pub const BAND_LOW_DB: f32 = -30.0;
 pub const BAND_HIGH_DB: f32 = -20.0;
 pub const MIN_GAIN_DB: f32 = -10.0;
-/// Highest gain with noise suppression on; without it the room noise between words would be
-/// amplified too, so the caller lowers the ceiling (see `set_max_gain_db`). A very quiet mic
-/// would want more, but every dB also raises the denoiser's residue and the mic's own noise.
+/// Highest gain with noise suppression on, for a mic whose noise floor is unknown or not low;
+/// without noise suppression the room noise between words would be amplified too, so the
+/// caller lowers the ceiling (see `set_max_gain_db`). Every dB also raises the denoiser's
+/// residue and the mic's own noise, which matters on a noisy mic (webcam: SNR ~9 dB).
 pub const MAX_GAIN_DB: f32 = 12.0;
+/// Highest gain for a clean mic (see [`max_gain_for_noise_floor`]). A quiet headset mic can need
+/// more than `MAX_GAIN_DB`: on 30 Nov / 1 Dec a player's gain sat at +12 dB all evening with his
+/// speech still below the band, and the listener turned him up to 200%.
+pub const MAX_GAIN_CLEAN_DB: f32 = 20.0;
+/// The ceiling is set so the mic's raw noise floor (before noise suppression) ends up no higher
+/// than this after the gain (dBFS): well below speech at the band's lower edge.
+const NOISE_AFTER_GAIN_DB: f32 = -55.0;
+
+/// Gain ceiling (dB, with noise suppression on) for a mic whose raw noise floor (before noise
+/// suppression) is `raw_floor_db` dBFS: `MAX_GAIN_DB` for a noisy mic (webcam at −42 dBFS), up
+/// to `MAX_GAIN_CLEAN_DB` for a clean one (floor −75 dBFS or lower).
+pub fn max_gain_for_noise_floor(raw_floor_db: f32) -> f32 {
+    (NOISE_AFTER_GAIN_DB - raw_floor_db).clamp(MAX_GAIN_DB, MAX_GAIN_CLEAN_DB)
+}
+
+/// Frames without speech needed before [`NoiseFloor::floor_db`] gives a value (1 s).
+const FLOOR_MIN_FRAMES: u32 = 50;
+
+/// Tracks a mic's noise floor (dBFS) on frames without speech, like the VAD's adaptive floor:
+/// follows a quieter room fast and a louder one slowly. Fed with the raw signal (before noise
+/// suppression), it tells how much gain the mic can take (see [`max_gain_for_noise_floor`]).
+#[derive(Debug, Default)]
+pub struct NoiseFloor {
+    db: Option<f32>,
+    frames: u32,
+}
+
+impl NoiseFloor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `rms`: the frame's RMS (linear); `speech`: the VAD heard speech (or is in its hangover).
+    pub fn update(&mut self, rms: f32, speech: bool) {
+        if speech {
+            return;
+        }
+        let db = to_db(rms).max(-100.0);
+        self.db = Some(match self.db {
+            None => db,
+            Some(f) => f + (db - f) * if db < f { 0.05 } else { 0.005 },
+        });
+        self.frames = self.frames.saturating_add(1);
+    }
+
+    /// The floor once at least 1 s of non-speech has been seen.
+    pub fn floor_db(&self) -> Option<f32> {
+        (self.frames >= FLOOR_MIN_FRAMES)
+            .then_some(self.db)
+            .flatten()
+    }
+}
 /// Where the tracked speech peaks may end up (dBFS).
 const PEAK_CEIL_DB: f32 = -6.0;
 /// Peak level (linear) the output is kept under.
@@ -152,9 +205,14 @@ impl Agc {
         };
     }
 
-    /// Ceiling for the gain (dB), e.g. lower without noise suppression.
+    /// Ceiling for the gain (dB), e.g. lower without noise suppression, higher on a clean mic.
     pub fn set_max_gain_db(&mut self, db: f32) {
-        self.max_gain_db = db.clamp(0.0, MAX_GAIN_DB);
+        self.max_gain_db = db.clamp(0.0, MAX_GAIN_CLEAN_DB);
+    }
+
+    /// The current ceiling (dB).
+    pub fn max_gain_db(&self) -> f32 {
+        self.max_gain_db
     }
 
     /// The gain of the level/peak loop (dB), without the limiter's momentary reduction.
@@ -390,6 +448,57 @@ mod tests {
                 assert!(peak(&f) <= LIMIT + 0.01, "frame {i}: {}", peak(&f));
             }
         }
+    }
+
+    #[test]
+    fn ceiling_follows_the_raw_noise_floor() {
+        // Webcam (−42 dBFS floor): stays at the old ceiling.
+        assert_eq!(max_gain_for_noise_floor(-42.0), MAX_GAIN_DB);
+        assert_eq!(max_gain_for_noise_floor(-70.0), 15.0);
+        assert_eq!(max_gain_for_noise_floor(-75.0), MAX_GAIN_CLEAN_DB);
+        assert_eq!(max_gain_for_noise_floor(-100.0), MAX_GAIN_CLEAN_DB);
+    }
+
+    #[test]
+    fn noise_floor_ignores_speech_and_needs_a_second() {
+        let mut nf = NoiseFloor::new();
+        for _ in 0..200 {
+            nf.update(from_db(-20.0), true); // speech: ignored
+        }
+        assert_eq!(nf.floor_db(), None);
+        for _ in 0..49 {
+            nf.update(from_db(-70.0), false);
+        }
+        assert_eq!(nf.floor_db(), None);
+        nf.update(from_db(-70.0), false);
+        assert!((nf.floor_db().unwrap() + 70.0).abs() < 0.1);
+        // A short louder noise (a click between words) moves it only a little.
+        for _ in 0..5 {
+            nf.update(from_db(-40.0), false);
+        }
+        assert!(nf.floor_db().unwrap() < -69.0);
+    }
+
+    #[test]
+    fn clean_quiet_mic_reaches_the_band_with_the_higher_ceiling() {
+        // Speech at −45 dBFS RMS (a quiet headset): +15 dB needed to reach the band.
+        let mut agc = Agc::new();
+        agc.set_max_gain_db(max_gain_for_noise_floor(-90.0));
+        let mut ph = 0.0;
+        let mut f = Vec::new();
+        for _ in 0..500 {
+            f = tone(-45.0, &mut ph);
+            agc.process(&mut f, true);
+        }
+        assert!((agc.gain_db() - 15.0).abs() < 0.5, "{:.1}", agc.gain_db());
+        assert!((rms_db(&f) - BAND_LOW_DB).abs() < 0.5, "{:.1}", rms_db(&f));
+        // The same mic with the old ceiling stays 3 dB short.
+        let mut agc = Agc::new();
+        for _ in 0..500 {
+            f = tone(-45.0, &mut ph);
+            agc.process(&mut f, true);
+        }
+        assert!((agc.gain_db() - MAX_GAIN_DB).abs() < 0.1);
     }
 
     #[test]

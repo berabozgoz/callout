@@ -17,6 +17,7 @@ pub mod agc;
 pub mod codec;
 pub mod cues;
 pub mod denoise;
+pub mod downmix;
 pub mod framer;
 pub mod jitter;
 pub mod mixer;

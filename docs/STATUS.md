@@ -97,6 +97,11 @@ items marked **before release** pass.
       (c) partly seen in the field, 18 Nov: Furkan's Mac updated 0.1.20 → 0.1.22 (27 s between the two
       starts, so in-app with a manual restart, as expected) and the microphone still worked; macBera also
       reached 0.1.22 (how is not in the log). Push-to-talk after the update not checked.
+- [ ] **Quiet mics: downmix + AGC ceiling** (unreleased, 2 Dec): after the release, Rezko (stereo mic)
+      with AGC on: his log shows whether `mic channels` dropped a channel, and the `agc` line's
+      `max_gain_db` / `raw_floor_db`; his voice should need no 200% on the listener's side. Also: a normal
+      stereo headset mic keeps both channels (no `mic channels` line), and Bera's webcam with AGC on stays
+      at a +12 dB ceiling and does not sound noisier.
 - [ ] **Jitter spikes expire after 20 s** (unreleased, 2 Dec): in a field session where one player talks
       little, a `sender jitter` line with a high `target_ms` (after a stall or delay spike) should be back
       at ≤ 60 ms within ~25 s even if that player stays quiet; no rise in `late`/`underflow` compared
@@ -574,6 +579,23 @@ items marked **before release** pass.
 
 ## Last session
 
+- 2 Dec (owner: Rezko was quiet, bera set him to 200%): **quiet mics, two fixes** (not released).
+  Rezko's AGC sat at its +12 dB ceiling both evenings (median 11.9) and his peaks after it were still only
+  −21 dBFS (median of the 30 s maxima, so ~−33 raw), below the band. His mic is stereo (`in_ch=2`).
+  (1) **Downmix** (`callout-audio/src/downmix.rs`, new): the cpal input callback no longer averages
+  the channels; it pushes whole interleaved frames into the ring (sized ×`in_ch`), and the audio thread's
+  `Downmix` measures each channel every 0.5 s and averages only those within 20 dB of the loudest (no
+  decision on windows below −70 dBFS). A mic on one channel of a "stereo" device is no longer halved
+  (−6 dB). A change is logged as `mic channels used=[true, false]`. Whether Rezko's device is such a
+  case is unknown; the new log line will say. (2) **AGC ceiling by noise floor**: `agc::NoiseFloor`
+  tracks the raw mic floor (before noise suppression) on frames without speech, and with noise
+  suppression on the ceiling is `max_gain_for_noise_floor` = −55 dBFS − floor, clamped to +12…+20 dB
+  (webcam at −42 stays +12, a floor of −75 or lower gets +20); +12 until 1 s of non-speech was seen;
+  without noise suppression still +6. The peak cap (−6 dBFS) and the limiter are unchanged. The `agc` log
+  line now has `max_gain_db` and `raw_floor_db`. Tests: 6 downmix tests, ceiling/floor/quiet-mic AGC tests
+  (−45 dBFS speech reaches the band at +15 dB; with the old ceiling it stays 3 dB short). fmt, clippy
+  (`-D warnings`), `cargo test` clean. Talk example against a local server on Bera's PC (mono mic): capture,
+  VAD calibration and sending work through the new ring. A real stereo mic was not available.
 - 2 Dec (owner: "fix it"): **jitter delay samples expire after 20 s** (not released). `DelayEstimator`
   (`callout-audio/src/jitter.rs`) stores each sample's arrival time and drops those older than
   `DELAY_MAX_AGE_MS = 20 000` (on every packet and in the new `JitterBuffer::adapt_timed(now_ms)`, which the

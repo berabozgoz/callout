@@ -20,6 +20,7 @@ use callout_audio::agc::{self, Agc};
 use callout_audio::codec::{Decoder, Encoder, EncoderConfig, FRAME};
 use callout_audio::cues::{self, Cue};
 use callout_audio::denoise::Denoiser;
+use callout_audio::downmix::Downmix;
 use callout_audio::framer::Framer;
 use callout_audio::jitter::{JitterBuffer, Playout};
 use callout_audio::mixer::Mixer;
@@ -55,11 +56,13 @@ const PREROLL_FRAMES: usize = (VAD_PREROLL_MS / 20) as usize;
 /// Without noise suppression the room noise between words would be raised along with the voice.
 const AGC_MAX_GAIN_NO_NS_DB: f32 = 6.0;
 
-fn agc_max_gain_db(noise_suppression: bool) -> f32 {
-    if noise_suppression {
-        agc::MAX_GAIN_DB
-    } else {
-        AGC_MAX_GAIN_NO_NS_DB
+/// AGC ceiling: with noise suppression it depends on the mic's raw noise floor (a clean mic may
+/// be raised more), without it the lower fixed ceiling.
+fn agc_max_gain_db(noise_suppression: bool, raw_floor_db: Option<f32>) -> f32 {
+    match (noise_suppression, raw_floor_db) {
+        (false, _) => AGC_MAX_GAIN_NO_NS_DB,
+        (true, None) => agc::MAX_GAIN_DB,
+        (true, Some(floor)) => agc::max_gain_for_noise_floor(floor),
     }
 }
 
@@ -336,7 +339,8 @@ fn audio_thread(
         Err(_) => (SAMPLE_RATE_HZ, 1),
     };
 
-    let (mut in_prod, mut in_cons) = HeapRb::<f32>::new(in_rate as usize / 5).split();
+    // The input ring holds interleaved frames (all channels); the audio thread mixes them down.
+    let (mut in_prod, mut in_cons) = HeapRb::<f32>::new(in_rate as usize / 5 * in_ch).split();
     let (mut out_prod, mut out_cons) = HeapRb::<f32>::new(out_rate as usize / 5).split();
     // Samples the callbacks could not move (input ring full / output ring empty): dropouts
     // that are heard as clicks. Logged every 30 s when not zero.
@@ -397,10 +401,14 @@ fn audio_thread(
                     in_gaps_cb.tick();
                     let ts = info.timestamp();
                     in_dev_cb.set(ts.callback.duration_since(&ts.capture));
-                    for frame in data.chunks(in_ch) {
-                        let mono = frame.iter().sum::<f32>() / in_ch as f32;
-                        if in_prod.try_push(mono).is_err() {
+                    // Whole frames only, so the channels stay aligned in the ring.
+                    for frame in data.chunks_exact(in_ch) {
+                        if in_prod.vacant_len() < in_ch {
                             in_overrun_cb.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
+                        for &s in frame {
+                            let _ = in_prod.try_push(s);
                         }
                     }
                 },
@@ -450,7 +458,9 @@ fn audio_thread(
     vad.set_sensitivity_db(f32::from_bits(sensitivity_bits));
     let mut ns_active = ctl.noise_suppression.load(Ordering::Relaxed);
     let mut agc = Agc::new();
-    agc.set_max_gain_db(agc_max_gain_db(ns_active));
+    agc.set_max_gain_db(agc_max_gain_db(ns_active, None));
+    // The mic's noise floor before noise suppression: how much gain it can take.
+    let mut raw_floor = agc::NoiseFloor::new();
     // Echo cancellation: fed with the final mix as it goes to the device, applied first on the
     // microphone (before noise suppression, the VAD and the AGC).
     let mut aec = EchoCanceller::new();
@@ -470,6 +480,9 @@ fn audio_thread(
     let mut mixer = Mixer::new();
 
     let mut chunk = Vec::with_capacity(1024);
+    let mut interleaved = Vec::with_capacity(1024 * in_ch);
+    // Decides every half second which mic channels carry the voice.
+    let mut downmix = Downmix::new(in_ch, in_rate as usize / 2);
     let mut at48 = Vec::with_capacity(4096);
     let mut frame = [0f32; FRAME];
     let mut pkt_buf = Vec::with_capacity(512);
@@ -543,11 +556,14 @@ fn audio_thread(
 
         // 1) Transmit
         chunk.clear();
-        while let Some(s) = in_cons.try_pop() {
-            chunk.push(s);
-            if chunk.len() == 1024 {
-                break;
+        interleaved.clear();
+        while in_cons.occupied_len() >= in_ch && interleaved.len() < 1024 * in_ch {
+            for _ in 0..in_ch {
+                interleaved.extend(in_cons.try_pop());
             }
+        }
+        if downmix.process(&interleaved, &mut chunk) {
+            tracing::info!(used = ?downmix.used_channels(), "mic channels");
         }
         if !chunk.is_empty() {
             at48.clear();
@@ -572,7 +588,7 @@ fn audio_thread(
                     ns_active = ns;
                     calib.clear();
                     denoiser = Denoiser::new();
-                    agc.set_max_gain_db(agc_max_gain_db(ns));
+                    agc.set_max_gain_db(agc_max_gain_db(ns, raw_floor.floor_db()));
                     tracing::info!(enabled = ns, "noise suppression");
                 }
                 let agc_on = ctl.agc.load(Ordering::Relaxed);
@@ -587,6 +603,7 @@ fn audio_thread(
                     sensitivity_bits = bits;
                     vad.set_sensitivity_db(f32::from_bits(bits));
                 }
+                let raw_rms = Vad::rms(&frame);
                 let speech_prob = ns_active.then(|| denoiser.process(&mut frame));
                 let rms = Vad::rms(&frame);
                 level_peak = level_peak.max(rms);
@@ -608,6 +625,8 @@ fn audio_thread(
                 }
 
                 let d = vad.process_with_prob(&frame, speech_prob);
+                raw_floor.update(raw_rms, d.send || d.active);
+                agc.set_max_gain_db(agc_max_gain_db(ns_active, raw_floor.floor_db()));
                 // After the VAD (and the meter above), so their thresholds do not follow the gain;
                 // before the history, so pre-roll frames and the mic test carry it too.
                 if agc_active {
@@ -618,6 +637,8 @@ fn audio_thread(
                         if agc_spoke {
                             tracing::info!(
                                 gain_db = agc.gain_db(),
+                                max_gain_db = agc.max_gain_db(),
+                                raw_floor_db = raw_floor.floor_db(),
                                 limited_frames = stats.limited_frames,
                                 frames = stats.frames,
                                 peak_out = stats.peak_out,
