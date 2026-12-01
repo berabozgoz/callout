@@ -3,33 +3,33 @@
 > Read this file at the start of every session; at the end of a session update the "Last session" and "Next" sections.
 > Private details such as the server address and invite link are not written here but in `CLAUDE.local.md`, which is not in git.
 
-## Where we left off (23 Nov 2026)
+## Where we left off (2 Dec 2026)
 
 - **Phases 0–1 done; Phase 2 (audio quality) mostly done:** FEC/PLC measured, noise suppression (RNNoise),
   adaptive jitter (delay-spread estimator + stall resync), VAD preroll/hysteresis/sensitivity, AGC (v0.1.14; retuned to a comfort band and
   off by default in v0.1.17 after the CS2 test). Left: the field checks below. Parts of Phase 4 are done early: in-app updates (signed, verified v0.1.12 → v0.1.13),
   panic logging; code signing (SmartScreen) is not.
-- **Released:** v0.1.23 on GitHub Releases (23 Nov; macOS restarts after an in-app update, window not
+- **Released:** v0.1.24 tagged 2 Dec (jitter spikes expire after 20 s, a silent channel of a stereo mic is
+  left out, AGC up to +20 dB on clean mics, Mac window created at a fitting size + compact settings on short
+  Mac screens). v0.1.23 (23 Nov): macOS restarts after an in-app update, window not
   resizable, Windows header logo and arrow cursor on the title bar buttons, errors shown to the user are
-  logged). v0.1.22 (18 Nov) was the redesign: new icon and theme, own Windows title bar,
+  logged. v0.1.22 (18 Nov) was the redesign: new icon and theme, own Windows title bar,
   not maximizable, per-player mute. Each release has the Windows installer, portable exe,
   **macOS universal DMG** + updater bundle, both servers, `latest.json` with Windows and macOS entries). Installed
   copies from v0.1.12 on update in-app; older ones need one manual install of the latest release.
 - **Server:** Oracle Always Free (Frankfurt) runs **v0.1.21** (protocol 2, Server Lobby; persistent rooms in
   `/var/lib/callout/rooms.tsv`, owner-only room closing, log uploads into `/var/lib/callout/logs/`; updated
   18 Nov 02:05 UTC, nobody was connected, invite link unchanged, 12 rooms loaded). Ubuntu
-  `unattended-upgrades` is on (daily); rebooted 18 Nov 02:10 UTC for the pending kernel/`libc6` updates (now
-  kernel 7.0.0-1016-oracle, no reboot pending; the `callout` service came back by itself). Check
+  `unattended-upgrades` is on (daily); last rebooted 1 Dec 22:35 UTC for the pending kernel (now
+  kernel 7.0.0-1017-oracle, no reboot pending; the `callout` service came back by itself, same invite). Check
   `/var/run/reboot-required` now and then. Details in `CLAUDE.local.md`; update with `install.sh` (see Workflow).
 - **macOS app (released in v0.1.20, 11 Nov):** universal DMG (Apple Silicon + Intel, macOS 11+), outside the
   App Store, ad-hoc signed (no Apple Developer ID; users click "Open Anyway" once, and macOS may drop the
   microphone / Input Monitoring permission on every update). Push-to-talk via a listen-only Quartz event
   tap, audio thread at QoS user-interactive, in-app updates through the same `latest.json`. Tested on the
   owner's 2014 MacBook Air (Intel, macOS 11.7.11); no Apple Silicon Mac yet.
-- **Unreleased on `main` (since v0.1.22):** macOS restarts by itself after an in-app update (`restart_app`); the
-  header logo also on Windows, no icon in the title bar; errors shown to the user go to the log; the window
-  is no longer resizable (19 Nov). Check `git log v0.1.22..`. The server needs no update for v0.1.22
-  (no server or protocol change); it stays on v0.1.21.
+- **Unreleased on `main`:** nothing. No release since v0.1.21 changed the server or protocol, so the
+  server stays on v0.1.21.
 - **Everything is English** (code, docs, logs, commits); the UI is localized in 11 languages (`ui/src/i18n/`,
   English is the source; add keys to every dictionary, the `Messages` type enforces it).
 - **Product behavior worth knowing:** rooms are private (no server-side list; only people with the code, or who
@@ -405,7 +405,7 @@ items marked **before release** pass.
 **Start here next session** (pick with the owner):
 - **From the 30 Nov / 1 Dec logs (see "Last session"):** (a) done 2 Dec, not released: jitter delay
   samples now expire after 20 s of time (field check in "Pending manual tests"); (b) reboot the Oracle
-  server for the pending kernel (`/var/run/reboot-required` since 24 Nov) when nobody is connected.
+  server for the pending kernel: done 1 Dec 22:35 UTC.
 - **From the 21 Nov CS2 session (see "Last session"), candidates:** (a) jitter target tuning: it jumps
   ×4–6 on a few late packets and drops back to 40 ms too soon, so kuzen's later late packets became
   underflows; replay the 21 Nov numbers in `tests/jitter_sim.rs` before changing it (fits plan steps 3/5
@@ -579,6 +579,18 @@ items marked **before release** pass.
 
 ## Last session
 
+- 1 Dec 22:35 UTC (owner: "restart the server"): **Oracle server rebooted** for the pending kernel. Nobody
+  was connected (no connection stats in the 3 min before). Back after ~50 s on 7.0.0-1017-oracle, no
+  reboot pending, `callout` active, same certificate (invite unchanged), 12 rooms loaded, log uploads on;
+  the talk example connected and joined the lobby (protocol 2).
+- 1 Dec 22:3x UTC (owner: "release the new version"): **v0.1.24 tagged.** CI of 766621f green (cargo deny,
+  Linux libraries, Tauri Windows + macOS); version bump commit ce379d1, tag `v0.1.24`; fmt, clippy, `cargo test`
+  clean before tagging. Contents since v0.1.23: jitter delay samples expire after 20 s, stereo mic downmix
+  skips a silent channel, AGC ceiling by noise floor (+12…+20 dB), Mac window created at a fitting size,
+  compact settings on short Mac windows. No server or protocol change, so the server was not updated.
+  Release workflow green (run 46760996329: windows, macos, linux-server); assets: installer + `.sig`,
+  portable exe, universal DMG, macOS updater bundle + `.sig`, both servers; `latest.json` says 0.1.24 with
+  signed Windows and macOS entries. In-app update to 0.1.24 not tried yet.
 - 2 Dec (owner: Rezko was quiet, bera set him to 200%): **quiet mics, two fixes** (not released).
   Rezko's AGC sat at its +12 dB ceiling both evenings (median 11.9) and his peaks after it were still only
   −21 dBFS (median of the 30 s maxima, so ~−33 raw), below the band. His mic is stereo (`in_ch=2`).
@@ -640,8 +652,8 @@ items marked **before release** pass.
     started`, then nothing (not even `VAD calibrated` 1.5 s later); the server closed it as `TimedOut`
     13 s after connect and the app started again at 01:21. A killed process or a hang/crash without a panic
     message; the only `TimedOut` among 49 server closes since 21 Nov. Watch for a repeat.
-  - Server: `/var/run/reboot-required` since 24 Nov 06:23 UTC (kernel 7.0.0-1017-oracle); not rebooted
-    (owner's call; reboot when nobody is connected).
+  - Server: `/var/run/reboot-required` since 24 Nov 06:23 UTC (kernel 7.0.0-1017-oracle); rebooted later
+    the same evening (see the next entries).
 - 23 Nov (owner): **Mac header too high at the first start, fixed (not released).** On the 2014 MacBook
   Air the v0.1.23 window opened with the header (Settings button) shifted up under the title bar until
   the window was moved. Cause: since `resizable: false`, macOS no longer shrinks a window that is taller
