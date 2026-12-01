@@ -857,7 +857,8 @@ fn audio_thread(
                 let mut max_target = 0;
                 let mut lost = lost_retired;
                 for r in receivers.values_mut() {
-                    r.jitter.adapt();
+                    r.jitter
+                        .adapt_timed(started.elapsed().as_secs_f64() * 1000.0);
                     let st = r.jitter.stats();
                     max_target = max_target.max(st.target);
                     lost += st.lost;

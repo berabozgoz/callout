@@ -122,7 +122,11 @@ fn run(net: Net, seconds: u64, timed: bool) -> Report {
             }
         }
         if t % 5000 == 4999 {
-            jb.adapt();
+            if timed {
+                jb.adapt_timed(now);
+            } else {
+                jb.adapt();
+            }
         }
     }
     let st = jb.stats();

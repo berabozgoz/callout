@@ -8,10 +8,11 @@
 //!
 //! The target follows the measured delay variation ([`DelayEstimator`]): every packet's
 //! arrival time is compared with its sender timestamp, and the target covers the spread
-//! up to the `DELAY_QUANTILE` of the last ~20 s. A few late packets (concealed by PLC/FEC)
-//! are accepted instead of growing the buffer on every burst, and the target shrinks as
-//! soon as the network calms down. Without timing data (`push`), a late/underflow
-//! counter heuristic is used instead.
+//! up to the `DELAY_QUANTILE` of the packets that arrived in the last 20 s. A few late packets
+//! (concealed by PLC/FEC) are accepted instead of growing the buffer on every burst, and the
+//! target shrinks as soon as the network calms down. Without timing data (`push`, or too few
+//! recent packets because the sender has been quiet), a late/underflow counter heuristic is
+//! used instead.
 //!
 //! Fixed capacity with few allocations: packets are stored as `Vec<u8>`; this
 //! module runs on the audio thread (not in the real-time callback).
@@ -22,8 +23,12 @@ use std::collections::{BTreeMap, VecDeque};
 /// (FEC when the next packet is there, else PLC). Chosen with `tests/jitter_sim.rs`: 0.95 cuts
 /// Wi-Fi buffering ~30% vs. the old heuristic for ~1.5% concealed frames; 0.97–0.98 buys little.
 const DELAY_QUANTILE: f64 = 0.95;
-/// Delay samples kept (20 ms frames → ~20 s of speech).
+/// Delay samples kept at most (20 ms frames → ~20 s of continuous speech).
 const DELAY_WINDOW: usize = 1000;
+/// Delay samples older than this (ms of local time) are dropped. Without it the window would
+/// span 20 s of *speech*: with a sender who talks little, a single delay spike kept the target
+/// high for minutes (30 Nov field log: 120–160 ms for ~1.5 min after one 50 ms sender stall).
+const DELAY_MAX_AGE_MS: f64 = 20_000.0;
 /// Samples needed before the estimate replaces the heuristic (~2 s of speech).
 const DELAY_MIN_SAMPLES: usize = 100;
 /// Packets right after TALK_START are skipped: the sender's pre-roll frames go out in a burst
@@ -38,7 +43,8 @@ const DELAY_RESET_MS: f64 = 1000.0;
 /// the network's base delay; how far the `DELAY_QUANTILE` sits above it is what the buffer must
 /// absorb. The sender's timestamp keeps counting through VAD pauses and DTX, so gaps do not skew it.
 pub struct DelayEstimator {
-    samples: VecDeque<f64>,
+    /// (arrival time, relative delay), both in ms, oldest first.
+    samples: VecDeque<(f64, f64)>,
     scratch: Vec<f64>,
     last_ts: Option<u32>,
     ts_ms: f64,
@@ -78,15 +84,27 @@ impl DelayEstimator {
             return;
         }
         let d = arrival_ms - self.ts_ms;
-        if let Some(&last) = self.samples.back() {
+        if let Some(&(_, last)) = self.samples.back() {
             if (d - last).abs() > DELAY_RESET_MS {
                 self.samples.clear();
             }
         }
+        self.expire(arrival_ms);
         if self.samples.len() == DELAY_WINDOW {
             self.samples.pop_front();
         }
-        self.samples.push_back(d);
+        self.samples.push_back((arrival_ms, d));
+    }
+
+    /// Drops samples that arrived more than `DELAY_MAX_AGE_MS` before `now_ms` (same clock as
+    /// `observe`'s `arrival_ms`).
+    pub fn expire(&mut self, now_ms: f64) {
+        while let Some(&(arrival, _)) = self.samples.front() {
+            if now_ms - arrival <= DELAY_MAX_AGE_MS {
+                break;
+            }
+            self.samples.pop_front();
+        }
     }
 
     /// Delay spread (ms) the buffer has to absorb, or `None` with too little data.
@@ -95,7 +113,7 @@ impl DelayEstimator {
             return None;
         }
         self.scratch.clear();
-        self.scratch.extend(self.samples.iter().copied());
+        self.scratch.extend(self.samples.iter().map(|&(_, d)| d));
         let min = self.scratch.iter().copied().fold(f64::INFINITY, f64::min);
         let k = ((self.scratch.len() - 1) as f64 * DELAY_QUANTILE).round() as usize;
         let (_, q, _) = self
@@ -161,8 +179,12 @@ pub struct JitterBuffer {
     /// stream was really delayed (it continues in sequence, without TALK_START).
     pending_misses: u32,
     target: u32,
+    /// The target a new sender starts with; also the most an expired delay estimate leaves.
+    initial_target: u32,
     min_target: u32,
     max_target: u32,
+    /// The target currently comes from the delay estimate (not the counter heuristic).
+    estimating: bool,
     window_late: u32,
     window_underflow: u32,
     quiet_windows: u32,
@@ -195,8 +217,10 @@ impl JitterBuffer {
             misses: 0,
             pending_misses: 0,
             target,
+            initial_target: target,
             min_target: 2,
             max_target: 12,
+            estimating: false,
             window_late: 0,
             window_underflow: 0,
             quiet_windows: 0,
@@ -375,11 +399,27 @@ impl JitterBuffer {
         Playout::Lost { next: fec_src }
     }
 
+    /// [`JitterBuffer::adapt`] at local time `now_ms` (same clock as `push_timed`'s
+    /// `arrival_ms`): first drops delay samples older than `DELAY_MAX_AGE_MS`, so the target
+    /// only reflects packets of the last 20 s, however little the sender talked.
+    pub fn adapt_timed(&mut self, now_ms: f64) {
+        self.delay.expire(now_ms);
+        self.adapt();
+    }
+
     /// Called every 5 seconds: adjusts the target depth to the measured delay spread, or (without
     /// timing data) based on the window's late/underflow counts.
     pub fn adapt(&mut self) {
         if let Some(t) = self.delay.target_frames() {
             self.target = t.clamp(self.min_target, self.max_target);
+            self.estimating = true;
+            self.quiet_windows = 0;
+        } else if self.estimating {
+            // The estimate ran out of recent packets (the sender has been mostly quiet): what it
+            // measured is no longer evidence for a deep buffer. Continue like a new sender, but
+            // keep a smaller target the estimate had already found.
+            self.estimating = false;
+            self.target = self.target.min(self.initial_target);
             self.quiet_windows = 0;
         } else if self.window_late + self.window_underflow >= 3 {
             self.target = (self.target + 1).min(self.max_target);
@@ -547,6 +587,41 @@ mod tests {
         }
         jb.adapt();
         assert_eq!(jb.target(), 4);
+    }
+
+    #[test]
+    fn delay_spike_expires_while_the_sender_is_quiet() {
+        // 5 s of speech with a 500 ms stall at 3 s (the sender's packets 150..175 arrive in one
+        // clump), then the sender says nothing for 25 s and talks for 1 s: the 30 Nov field case.
+        let mut jb = JitterBuffer::new(3);
+        let arrival = |i: u32| {
+            let on_time = i as f64 * 20.0 + 30.0;
+            if (150..175).contains(&i) {
+                3530.0
+            } else {
+                on_time
+            }
+        };
+        for i in 0..250u32 {
+            jb.push_timed(i as u16, i * 960, i == 0, &pkt(1), arrival(i));
+        }
+        jb.adapt_timed(5_000.0);
+        assert!(jb.target() > 6, "spike not measured: {}", jb.target());
+        // Still within 20 s of the spike: the target holds.
+        for now in [10_000.0, 15_000.0, 20_000.0] {
+            jb.adapt_timed(now);
+        }
+        assert!(jb.target() > 6);
+        // 20 s after the last packet the samples are gone: back to a new sender's target.
+        jb.adapt_timed(25_000.0);
+        assert_eq!(jb.target(), 3);
+        // A short, steady utterance later does not bring the old spike back.
+        for i in 0..50u32 {
+            let k = 1500 + i;
+            jb.push_timed(k as u16, k * 960, i == 0, &pkt(1), k as f64 * 20.0 + 30.0);
+        }
+        jb.adapt_timed(35_000.0);
+        assert_eq!(jb.target(), 3);
     }
 
     #[test]

@@ -97,6 +97,10 @@ items marked **before release** pass.
       (c) partly seen in the field, 18 Nov: Furkan's Mac updated 0.1.20 → 0.1.22 (27 s between the two
       starts, so in-app with a manual restart, as expected) and the microphone still worked; macBera also
       reached 0.1.22 (how is not in the log). Push-to-talk after the update not checked.
+- [ ] **Jitter spikes expire after 20 s** (unreleased, 2 Dec): in a field session where one player talks
+      little, a `sender jitter` line with a high `target_ms` (after a stall or delay spike) should be back
+      at ≤ 60 ms within ~25 s even if that player stays quiet; no rise in `late`/`underflow` compared
+      with the 30 Nov / 1 Dec sessions.
 - [ ] **Bluetooth mic warning at 24 kHz** (v0.1.21): AirPods on macOS
       capture at 24 kHz, which the old `<= 16000` limit missed; now `<= 24000` (`ui/src/App.svelte`). Check
       on a Mac with AirPods as the microphone: the warning shows "24 kHz" in settings and in the room; a
@@ -394,6 +398,9 @@ items marked **before release** pass.
 ## Next
 
 **Start here next session** (pick with the owner):
+- **From the 30 Nov / 1 Dec logs (see "Last session"):** (a) done 2 Dec, not released: jitter delay
+  samples now expire after 20 s of time (field check in "Pending manual tests"); (b) reboot the Oracle
+  server for the pending kernel (`/var/run/reboot-required` since 24 Nov) when nobody is connected.
 - **From the 21 Nov CS2 session (see "Last session"), candidates:** (a) jitter target tuning: it jumps
   ×4–6 on a few late packets and drops back to 40 ms too soon, so kuzen's later late packets became
   underflows; replay the 21 Nov numbers in `tests/jitter_sim.rs` before changing it (fits plan steps 3/5
@@ -567,6 +574,52 @@ items marked **before release** pass.
 
 ## Last session
 
+- 2 Dec (owner: "fix it"): **jitter delay samples expire after 20 s** (not released). `DelayEstimator`
+  (`callout-audio/src/jitter.rs`) stores each sample's arrival time and drops those older than
+  `DELAY_MAX_AGE_MS = 20 000` (on every packet and in the new `JitterBuffer::adapt_timed(now_ms)`, which the
+  engine now calls every 5 s instead of `adapt`); the 1000-sample cap stays. When fewer than 100 recent
+  samples remain, the target drops to at most a new sender's (`JITTER_TARGET`, 60 ms; a lower one is kept)
+  and the late/underflow heuristic takes over until the sender has talked ~2 s again. So a delay spike
+  now holds the target for at most ~20 s instead of 20 s of the sender's *speech* (on 30 Nov
+  Rezko's target stayed at 120–160 ms for ~1.5 min). New unit test
+  `delay_spike_expires_while_the_sender_is_quiet`; `tests/jitter_sim.rs` (continuous talk) gives the same
+  numbers as before (wired 37 ms, Wi-Fi 83, Wi-Fi with stalls 101). fmt, clippy (`-D warnings`) and
+  `cargo test` clean (one run had a one-off failure in `engine_reconnects_after_server_restart_and_rejoins_its_room`:
+  the spawned server printed no invite link; passed in 3 runs of its own and in the next full run).
+  Client only, no protocol change.
+- 2 Dec: **reviewed the new server logs** (logs only, no code change): two uploads from 1 Dec 21:40 UTC
+  (Rezko, a new player on Windows, and bera, both v0.1.23) and the server journal since 21 Nov. Two real
+  sessions, both bera + Rezko alone in the **Server Lobby**: 30 Nov 22:34–23:26 UTC (~50 min) and 1 Dec
+  20:56–21:43 (~47 min); all closes `bye`. Server v0.1.21 unchanged.
+  - **Overall clean.** RTT bera 38 ms (30 Nov) / 47 ms (1 Dec, route change), Rezko 34–37 ms. Concealed
+    frames (late + lost) ~0.2–0.4% in each direction: bera hearing Rezko 29+1 / 42+4, Rezko hearing bera
+    95+36 / 83+52 (FEC 2 / 4). The 1 Dec losses on Rezko's side were mostly one burst (21:12:40–21:13:10,
+    29 frames at steady RTT); the server lost 44 packets towards Rezko that evening, so it is his downlink.
+    Echo ERLE ~0 on both (headphones).
+  - **bera's PC stalled the whole audio system once:** 30 Nov 22:44:53 `capture_max_ms=218
+    playback_max_ms=223` with `loop_max_ms=5` (the engine thread was fine, both WASAPI callbacks were
+    late; like the ~100 ms stalls on 17/18 Nov), smaller ones at 22:35 (62 ms), 22:47 (51), 23:23 (44).
+    Each burst of bera's delayed packets pushed Rezko's jitter target up: 40 → **240 ms** (the cap) at
+    22:44:44, 120–160 ms again 22:47:21–22:49:01.
+  - **Found: a high jitter target outlives the spike through silence.** `DelayEstimator` keeps the last
+    `DELAY_WINDOW = 1000` *packets* (20 s of speech, not 20 s of time), so while bera was mostly quiet
+    Rezko's target stayed at 120–160 ms for ~1.5 min (22:47:21–22:49:01) on a few seconds of talk.
+    Only a 60 s silence resets it (the receiver is retired, `engine.rs` `receivers.retain`). An age limit
+    on the samples (drop those older than ~20 s of arrival time) would fix this and is the natural start
+    of step (5) of the jitter plan. Side effect for log reading: the retirement also resets the
+    cumulative `sender jitter` counters (bera's log: 4 resets on 30 Nov), so totals must be summed across
+    resets.
+  - **Rezko:** stereo mic (`in_ch=2`), VAD floor −100 (digital silence between words), AGC switched on by
+    him on 30 Nov and kept: gain sits at the **+12 dB ceiling** (median 11.8–11.9 dB, limiter 36/48
+    frames per evening), so his mic is quiet even after the AGC; nobody complained. His audio thread
+    stalled ~30 ms three times (`loop_stalls=1`, loop max 27–33 ms; 576–960 samples of `out_underrun`),
+    despite MMCSS; harmless.
+  - **One unexplained end (23 Nov 00:54 UTC, bera, v0.1.23, owner's own tests):** connected, `audio pipeline
+    started`, then nothing (not even `VAD calibrated` 1.5 s later); the server closed it as `TimedOut`
+    13 s after connect and the app started again at 01:21. A killed process or a hang/crash without a panic
+    message; the only `TimedOut` among 49 server closes since 21 Nov. Watch for a repeat.
+  - Server: `/var/run/reboot-required` since 24 Nov 06:23 UTC (kernel 7.0.0-1017-oracle); not rebooted
+    (owner's call; reboot when nobody is connected).
 - 23 Nov (owner): **Mac header too high at the first start, fixed (not released).** On the 2014 MacBook
   Air the v0.1.23 window opened with the header (Settings button) shifted up under the title bar until
   the window was moved. Cause: since `resizable: false`, macOS no longer shrinks a window that is taller
