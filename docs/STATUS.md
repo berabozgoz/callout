@@ -97,11 +97,16 @@ items marked **before release** pass.
       (c) partly seen in the field, 18 Nov: Furkan's Mac updated 0.1.20 → 0.1.22 (27 s between the two
       starts, so in-app with a manual restart, as expected) and the microphone still worked; macBera also
       reached 0.1.22 (how is not in the log). Push-to-talk after the update not checked.
-- [ ] **macOS: permissions survive updates** (PR #3, before merging/releasing): install the PR's test DMG
+- [ ] **macOS: permissions survive updates** (PR #3): install the PR's test DMG
       (`CallOut-macOS-237b9f2…` artifact) over the current app: permissions are asked once more (new
       identity). Then install a second build signed with the same certificate (re-run the PR's
       `macOS test DMG` job, or the next release): no permission prompt, one Dock icon. The real check is the
       in-app update between two signed releases (v0.1.25 → v0.1.26; v0.1.24 is still ad-hoc).
+      ✓ DMG part 2 Dec (owner, 2014 MacBook Air): 237b9f2 then 1c8636e installed with "Replace": no
+      microphone / Input Monitoring prompt the second time, one Dock icon, push-to-talk and mic work.
+      "Open Anyway" was needed again for the second DMG: expected, every browser-downloaded DMG carries
+      the quarantine flag and the app is not notarized (in-app updates have not needed it). Open: the in-app
+      update between two signed releases.
 - [ ] **Quiet mics: downmix + AGC ceiling** (unreleased, 2 Dec): after the release, Rezko (stereo mic)
       with AGC on: his log shows whether `mic channels` dropped a channel, and the `agc` line's
       `max_gain_db` / `raw_floor_db`; his voice should need no 200% on the listener's side. Also: a normal
