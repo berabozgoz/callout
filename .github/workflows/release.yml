@@ -140,8 +140,16 @@ jobs:
         continue-on-error: true # information only; the release is already uploaded
         run: |
           # "cdhash H…" = ad-hoc (changes every build); "certificate root = H…" = stable identity.
-          codesign -d -r- target/universal-apple-darwin/release/bundle/macos/CallOut.app
-          codesign -dv target/universal-apple-darwin/release/bundle/macos/CallOut.app 2>&1 | grep -E "Identifier|Authority|Signature|TeamIdentifier"
+          app=target/universal-apple-darwin/release/bundle/macos/CallOut.app
+          if [[ ! -d "$app" ]]; then
+            # A DMG-only build removes the .app afterwards: look inside the DMG instead.
+            dmg=$(ls target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -n 1)
+            hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$dmg" > /dev/null
+            app="$RUNNER_TEMP/dmg/CallOut.app"
+          fi
+          codesign -d -r- "$app"
+          codesign -dv "$app" 2>&1 | grep -E "^(Identifier|Authority|Signature|TeamIdentifier)"
+          codesign --verify --deep --strict "$app" && echo "signature valid"
 
   linux-server:
     # Built against an older glibc so it runs on any Ubuntu 22.04+ / Debian 12+ VPS.

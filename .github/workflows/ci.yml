@@ -133,8 +133,16 @@ jobs:
         shell: bash
         run: |
           # "cdhash H…" = ad-hoc (changes every build); "certificate root = H…" = stable identity.
-          codesign -d -r- target/universal-apple-darwin/release/bundle/macos/CallOut.app
-          codesign -dv target/universal-apple-darwin/release/bundle/macos/CallOut.app 2>&1 | grep -E "Identifier|Authority|Signature|TeamIdentifier"
+          app=target/universal-apple-darwin/release/bundle/macos/CallOut.app
+          if [[ ! -d "$app" ]]; then
+            # A DMG-only build removes the .app afterwards: look inside the DMG instead.
+            dmg=$(ls target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -n 1)
+            hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$dmg" > /dev/null
+            app="$RUNNER_TEMP/dmg/CallOut.app"
+          fi
+          codesign -d -r- "$app"
+          codesign -dv "$app" 2>&1 | grep -E "^(Identifier|Authority|Signature|TeamIdentifier)"
+          codesign --verify --deep --strict "$app" && echo "signature valid"
       - uses: actions/upload-artifact@v7
         with:
           name: CallOut-macOS-${{ github.event.pull_request.head.sha || github.sha }}
