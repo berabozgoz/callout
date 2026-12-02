@@ -591,7 +591,8 @@ items marked **before release** pass.
 
 - 2 Dec (owner: after the in-app update to v0.1.24 the Mac showed a second Dock icon and asked for the
   microphone / Input Monitoring permissions again): **macOS signed with a self-signed certificate** (PR #3,
-  not merged, not released). Cause: ad-hoc signing gives every build a new code identity (cdhash), so
+  merged 2 Dec as 22ff918 together with PR #2, the GitHub Actions v7 / Node 24 update; main CI green; not
+  released yet, so v0.1.25 is the first signed Mac release). Cause: ad-hoc signing gives every build a new code identity (cdhash), so
   macOS treats each update as a new app. The owner made "CallOut Code Signing" (Keychain Access,
   self-signed root, code signing) on the Mac and added the secrets `APPLE_CERTIFICATE`,
   `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`. `.github/scripts/macos-signing.sh` imports it into
