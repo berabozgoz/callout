@@ -97,6 +97,11 @@ items marked **before release** pass.
       (c) partly seen in the field, 18 Nov: Furkan's Mac updated 0.1.20 → 0.1.22 (27 s between the two
       starts, so in-app with a manual restart, as expected) and the microphone still worked; macBera also
       reached 0.1.22 (how is not in the log). Push-to-talk after the update not checked.
+- [ ] **macOS: permissions survive updates** (PR #3, before merging/releasing): install the PR's test DMG
+      (`CallOut-macOS-237b9f2…` artifact) over the current app: permissions are asked once more (new
+      identity). Then install a second build signed with the same certificate (re-run the PR's
+      `macOS test DMG` job, or the next release): no permission prompt, one Dock icon. The real check is the
+      in-app update between two signed releases (v0.1.25 → v0.1.26; v0.1.24 is still ad-hoc).
 - [ ] **Quiet mics: downmix + AGC ceiling** (unreleased, 2 Dec): after the release, Rezko (stereo mic)
       with AGC on: his log shows whether `mic channels` dropped a channel, and the `agc` line's
       `max_gain_db` / `raw_floor_db`; his voice should need no 200% on the listener's side. Also: a normal
@@ -579,6 +584,21 @@ items marked **before release** pass.
 
 ## Last session
 
+- 2 Dec (owner: after the in-app update to v0.1.24 the Mac showed a second Dock icon and asked for the
+  microphone / Input Monitoring permissions again): **macOS signed with a self-signed certificate** (PR #3,
+  not merged, not released). Cause: ad-hoc signing gives every build a new code identity (cdhash), so
+  macOS treats each update as a new app. The owner made "CallOut Code Signing" (Keychain Access,
+  self-signed root, code signing) on the Mac and added the secrets `APPLE_CERTIFICATE`,
+  `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`. `.github/scripts/macos-signing.sh` imports it into
+  a temporary keychain on the runner, trusts it for code signing and exports only
+  `APPLE_SIGNING_IDENTITY` to the build (overrides `"-"`); used by `release.yml` and the PR test DMG job.
+  Tauri's `APPLE_CERTIFICATE` import is not used: `tauri-macos-sign` only resolves Apple certificate names
+  ("Developer ID Application:" …) and fails on a self-signed one. Without the secrets the build stays
+  ad-hoc. CI (run 46775591897): signing works, the DMG's app has `designated => identifier
+  "io.github.berabozgoz.callout" and certificate leaf = H"e378…"`, `codesign --verify` valid. Two earlier
+  runs lost their macOS jobs to GitHub's runner shortage ("not acquired by Runner"), not to the change.
+  Gatekeeper still wants "Open Anyway" on a first install (needs an Apple Developer ID + notarization).
+  **Keep the .p12 and its password backed up** (losing it = one more permission reset for every Mac user).
 - 1 Dec 22:35 UTC (owner: "restart the server"): **Oracle server rebooted** for the pending kernel. Nobody
   was connected (no connection stats in the 3 min before). Back after ~50 s on 7.0.0-1017-oracle, no
   reboot pending, `callout` active, same certificate (invite unchanged), 12 rooms loaded, log uploads on;
