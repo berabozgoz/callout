@@ -298,22 +298,6 @@ impl ErrorKind {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn classifies_mic_access_denied() {
-        let msg =
-            "input stream: A backend-specific error has occurred: Access is denied. (0x80070005)";
-        assert_eq!(ErrorKind::from_audio_error(msg), ErrorKind::MicAccessDenied);
-        assert_eq!(
-            ErrorKind::from_audio_error("output device: not found"),
-            ErrorKind::AudioFailed
-        );
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionState {
@@ -333,4 +317,20 @@ pub enum MicTestState {
     Recording,
     Playing,
     Idle,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_mic_access_denied() {
+        let msg =
+            "input stream: A backend-specific error has occurred: Access is denied. (0x80070005)";
+        assert_eq!(ErrorKind::from_audio_error(msg), ErrorKind::MicAccessDenied);
+        assert_eq!(
+            ErrorKind::from_audio_error("output device: not found"),
+            ErrorKind::AudioFailed
+        );
+    }
 }
