@@ -3,7 +3,7 @@
 > Read this file at the start of every session; at the end of a session update the "Last session" and "Next" sections.
 > Private details such as the server address and invite link are not written here but in `CLAUDE.local.md`, which is not in git.
 
-## Where we left off (2 Dec 2026)
+## Where we left off (28 Dec 2026)
 
 - **Phases 0–1 done; Phase 2 (audio quality) mostly done:** FEC/PLC measured, noise suppression (RNNoise),
   adaptive jitter (delay-spread estimator + stall resync), VAD preroll/hysteresis/sensitivity, AGC (v0.1.14; retuned to a comfort band and
@@ -20,15 +20,14 @@
 - **Server:** Oracle Always Free (Frankfurt) runs **v0.1.21** (protocol 2, Server Lobby; persistent rooms in
   `/var/lib/callout/rooms.tsv`, owner-only room closing, log uploads into `/var/lib/callout/logs/`; updated
   18 Nov 02:05 UTC, nobody was connected, invite link unchanged, 12 rooms loaded). Ubuntu
-  `unattended-upgrades` is on (daily); last rebooted 1 Dec 22:35 UTC for the pending kernel (now
-  kernel 7.0.0-1017-oracle, no reboot pending; the `callout` service came back by itself, same invite). Check
-  `/var/run/reboot-required` now and then. Details in `CLAUDE.local.md`; update with `install.sh` (see Workflow).
+  `unattended-upgrades` is on (daily) and sometimes restarts the `callout` service by itself around
+  06:xx UTC; last rebooted 27 Dec 22:57 UTC (now kernel 7.0.0-1020-oracle, no reboot pending). Check `/var/run/reboot-required` now and then. Details in `CLAUDE.local.md`; update with `install.sh` (see Workflow).
 - **macOS app (released in v0.1.20, 11 Nov):** universal DMG (Apple Silicon + Intel, macOS 11+), outside the
   App Store, ad-hoc signed (no Apple Developer ID; users click "Open Anyway" once, and macOS may drop the
   microphone / Input Monitoring permission on every update). Push-to-talk via a listen-only Quartz event
   tap, audio thread at QoS user-interactive, in-app updates through the same `latest.json`. Tested on the
   owner's 2014 MacBook Air (Intel, macOS 11.7.11); no Apple Silicon Mac yet.
-- **Unreleased on `main`:** nothing. No release since v0.1.21 changed the server or protocol, so the
+- **Unreleased:** the AGC quiet lift (28 Dec, app only) and the macOS signing on `main`. No release since v0.1.21 changed the server or protocol, so the
   server stays on v0.1.21.
 - **Everything is English** (code, docs, logs, commits); the UI is localized in 11 languages (`ui/src/i18n/`,
   English is the source; add keys to every dictionary, the `Messages` type enforces it).
@@ -112,10 +111,27 @@ items marked **before release** pass.
       `max_gain_db` / `raw_floor_db`; his voice should need no 200% on the listener's side. Also: a normal
       stereo headset mic keeps both channels (no `mic channels` line), and Bera's webcam with AGC on stays
       at a +12 dB ceiling and does not sound noisier.
-- [ ] **Jitter spikes expire after 20 s** (unreleased, 2 Dec): in a field session where one player talks
+      Log check 19 Dec (Rezko's 7/10/11 Dec v0.1.24 sessions): **no `mic channels` line**, so both
+      channels carry the voice and the downmix changed nothing there (the quietness is not a dead channel);
+      `raw_floor_db` ≈ −99 (digitally clean or gated mic) → `max_gain_db` 20. While talking the gain is now
+      median +17.9 dB (was pinned at +12), at the ceiling in 17% of the talking windows, limiter active in
+      only 86 of 405 000 frames (0.02%). Bera's webcam: floor −60 → ceiling +12 ✓. The owner still has Rezko at 200%, but
+      per-player volume is saved per nickname (`settings.user_volumes`), so that is the 1 Dec setting
+      carried over, not a fresh judgement. **28 Dec: owner still at 200% after a 1 h 43 min call on 27 Dec**,
+      and Hallobadi is saved at 200% too (200% is the slider's maximum), see "Last session". Open: set Rezko back to 100% in a session with v0.1.24+ and
+      listen (the ~+6 dB from the new ceiling is what the 200% gave); also is the limiter audible.
+- [ ] **AGC quiet lift** (unreleased, 28 Dec): after Rezko and Hallobadi update (AGC on), bera sets both
+      back to **100%** and listens: as loud as the others? Their `agc` lines should show more gain than on
+      v0.1.24 (Rezko median +18 → ~+24, Hallobadi ~+7 → ~+12) and hardly any `limited_frames`. The others
+      should not find bera louder than before, also when speaking up in a game (the CS2 complaint).
+- [x] **Jitter spikes expire after 20 s** (v0.1.24, 2 Dec): in a field session where one player talks
       little, a `sender jitter` line with a high `target_ms` (after a stall or delay spike) should be back
       at ≤ 60 ms within ~25 s even if that player stays quiet; no rise in `late`/`underflow` compared
       with the 30 Nov / 1 Dec sessions.
+      ✓ from the 14 Dec logs (bera + batayta, ~2.5 h; recounted 25 Dec from the 10 s stats lines): 17 spikes
+      to 100–240 ms (14 on batayta's side, 3 on bera's), all back at ≤ 60 ms after 10–60 s; the 50–60 s ones
+      were re-triggered by new delays meanwhile. 15 Dec: 3 more, 10–20 s.
+      Concealment 0.34% (bera) / 0.40% (batayta), Rezko's v0.1.24 evenings 0.31% / 0.46%: same as before.
 - [ ] **Bluetooth mic warning at 24 kHz** (v0.1.21): AirPods on macOS
       capture at 24 kHz, which the old `<= 16000` limit missed; now `<= 24000` (`ui/src/App.svelte`). Check
       on a Mac with AirPods as the microphone: the warning shows "24 kHz" in settings and in the room; a
@@ -413,6 +429,20 @@ items marked **before release** pass.
 ## Next
 
 **Start here next session** (pick with the owner):
+- **AGC quiet lift (28 Dec, not released):** release it when the owner asks (v0.1.25, also the first signed
+  Mac release), have Rezko and Hallobadi update, then the field check in "Pending manual tests". If it is
+  still not enough: slider up to 300–400% (the engine takes 4.0).
+- batayta should delete the old v0.1.6 copy.
+- **From the 7–14 Dec logs (see "Last session"):** (a) Rezko is still at 200% on bera's side, but that is
+  the saved 1 Dec value; first a listen at 100%. Only if it is still too quiet: the AGC lifts a quiet
+  mic only to the band's lower edge (−30 dBFS) while louder mics stay up to −20, so a quiet mic ends
+  up at the bottom of "normal". Options then: a higher ceiling for digitally clean mics (raw floor
+  ≤ −90 → +26 dB) together with a higher lift target for them; not a higher band edge for everyone
+  (normal headsets speak at −30…−24 and the CS2 test found extra gain on them too loud);
+  (b) bera's PC has repeated audio engine stalls (up to 0.7 s), worth finding the cause there;
+  (c) reboot the Oracle server for the pending kernel/libc (check nobody is connected first);
+  (d) old clients like batayta's v0.1.6 never auto-update: maybe show a "please update" note to
+  protocol-1 clients from the server (needs a protocol change, so later).
 - **From the 30 Nov / 1 Dec logs (see "Last session"):** (a) done 2 Dec, not released: jitter delay
   samples now expire after 20 s of time (field check in "Pending manual tests"); (b) reboot the Oracle
   server for the pending kernel: done 1 Dec 22:35 UTC.
@@ -589,6 +619,71 @@ items marked **before release** pass.
 
 ## Last session
 
+- 28 Dec (owner: "raise the AGC"): **AGC quiet lift** (`callout-audio/src/agc.rs`, not released). Speech is
+  now raised up to −24 dBFS RMS (`QUIET_TARGET_DB`) instead of only to the band's edge at −30, as long as the
+  tracked peaks end up at or below −14 dBFS (`QUIET_PEAK_DB`); the clean-mic ceiling goes from +20 to +26 dB
+  (raw floor ≤ −81 dBFS). The target also holds inside the band: giving the extra gain only below −30, as
+  first proposed, would have made quiet speech come out louder than normal speech.
+  The −14 comes from a simulation (synthesized speech scaled to each player's logged level and peaks), new
+  minus old gain: Rezko +5.7 dB, Hallobadi +5.0, bera and batayta 0, bera speaking up in CS2 +1.1 (−12 would
+  give +2.4). Tests: low/high peaks, output never rises when speaking more quietly, updated band and ceiling
+  tests. fmt, clippy (`-D warnings`), `cargo test` clean. Not heard by ear yet; no server/protocol change.
+- 27 Dec 22:57 UTC (owner: "you can restart the server"): **Oracle server rebooted** for the pending
+  kernel/libc. Nobody was in a room (last stats 3 s before); Rezko's app was connected but idle and
+  reconnected by itself 8 s after the server was up. Down ~70 s; kernel 7.0.0-1020-oracle, no reboot
+  pending, `callout` active, same certificate, 4 rooms loaded, log uploads on.
+  Note for next time: `journalctl -o cat` lines contain ANSI colour codes, so `grep "in_room=true"` never
+  matches; strip them first (the last-second check before this reboot was blind because of it).
+- 28 Dec (owner: still listens to Rezko at 200%): **quiet players are not only Rezko.** bera's
+  `settings.json` has Rezko *and* Hallobadi at 2.0, the slider's maximum. Quiet mics are lifted only to the
+  comfort band's lower edge (−30 dBFS), so they stay the quietest in the room. Fixed the same day, see above.
+  From bera's local log: 27 Dec call with Rezko (1 h 43 min) 0.25% concealed, 0 packets lost by the
+  server towards bera, target 40 ms. 25 Dec call with Hallobadi, now complete (68 min): 703 frames lost
+  (~1.2%, lasting the whole call), 634 of them (90%) repaired by FEC, ~0.5% concealed in total, so the
+  first 80 s looked worse than the call was.
+- 25 Dec (owner: "look at the latest logs"): **Hallobadi + bera, uploaded 25 Dec 18:10 UTC** (both v0.1.24).
+  The uploads were made ~80 s into the call, which was still running at 18:12, so only its start is covered.
+  (1) **Hallobadi → bera has loss:** 27 frames lost (19 repaired by FEC) + 34 underflow in ~85 s, roughly
+  1.5% concealed against the usual 0.3–0.5%; most of it in the last 30 s (target 60 → 100 ms). The server
+  lost only 1 packet towards bera, so it is Hallobadi's uplink (known Wi-Fi hop, see 7 Nov). The other
+  direction was clean (0 lost, 1 late). No callback gaps on either PC. Too short to conclude more.
+  (2) **Output device lost on Hallobadi's PC** (18:07:13, "no longer available"): the app told the user and
+  recovered by itself in 3 s (second attempt, no fallback device). The error line from v0.1.23 did its job.
+  (3) Hallobadi: 44.1 kHz stereo mic, both channels used, raw floor −66 → AGC ceiling 12–13; gain 0…+12.
+  Echo values too short to judge.
+  (4) **bera's 15 Dec sessions** (new in this upload; 2 h 45 min with batayta and Rezko, 1 h 43 min with Rezko):
+  concealment 0.44% / 0.11%, nearly all of it from batayta and by late packets (656 late, 101 lost in the
+  first session) at the 40 ms target. bera's audio pauses were milder (max 121 ms, 6 windows > 60 ms).
+  batayta still opened the old v0.1.6 twice that day before 0.1.24.
+  (5) Room 8LLBVGX7 expired on 23 Dec (30 days unused); bera's "room not found" four hours later is expected.
+  This review also corrected wrong numbers in the 19 Dec entry (spike count/duration, limiter frames that
+  were read as windows, Hallobadi as a new player).
+- 19 Dec (owner: "analyse the latest uploaded logs"): **logs of 7–14 Dec** (Rezko 11 Dec, bera + batayta
+  14 Dec; server journal 1–19 Dec). Rezko updated 0.1.23 → 0.1.24 in-app on 7 Dec (restart 3 s after the
+  disconnect); bera on 0.1.24.
+  (1) **Jitter expiry works in the field** (see "Pending manual tests"): 17 spikes to 100–240 ms, all back
+  at ≤ 60 ms within 10–60 s; concealment 0.3–0.46% per evening, as before.
+  (2) **About half of the spikes came from bera's PC** (8 of batayta's 14 match a pause there): the capture and playback callbacks paused together for
+  206/330 ms (21:11–21:13), 50–90 ms several times (22:08–22:35) and 650/732 ms (23:23:3x) while the engine
+  loop stayed at ≤ 8 ms and no ring overrun was counted, i.e. the Windows audio engine/driver stopped
+  delivering, not our code. The other 6 have no matching pause (network or unknown).
+  Same kind as the 220 ms stall on 30 Nov, but more often. Worth checking what ran on bera's PC (game,
+  Bluetooth headset, USB hub); `in_device_ms` rose 10 → 18 at the end.
+  (3) **Rezko's quiet mic:** no `mic channels` line (both channels carry voice; the downmix was not the
+  fix), raw floor ≈ −99 dBFS → AGC ceiling +20; gain while talking median +17.9 dB (was capped at +12),
+  at the ceiling in 17% of the talking windows. Rezko's 7 Dec v0.1.23 evening also had a 1.9 s stall
+  of the audio loop (21:15:14, ring overrun + underrun, jitter target 240 for ~2 min — before the fix).
+  (4) **batayta** (gate test player, RTT 14 ms): was still on v0.1.6 (pre-updater, protocol 1;
+  the v0.1.21 server still accepts it). On 14 Dec batayta installed 0.1.24 by hand but started the old
+  v0.1.6 once more (a second copy, probably the portable exe or an old shortcut; both versions write the
+  same log), talked 3.5 min with it, then switched to 0.1.24 at 21:02:50 and stayed 2.5 h (and 14 h
+  overnight on 15/16 Dec). On 0.1.24: AGC gain median +3.6 dB, ceiling 12–20, limiter in 477 of
+  447 000 frames (0.1%), timing clean (capture max 63 ms once).
+  (5) **Server:** 64 graceful closes, one `TimedOut` (the talk check after the reboot). **Hallobadi** (known
+  player; updated in-app 0.1.17 → 0.1.24 on 17 Dec) looked in twice (17 and 18 Dec, 18 s and 11 s, alone in the lobby and a room, no one else online).
+  Long sessions without an upload: 13 Dec (bera + Rezko ~1.8 h), 15 Dec (Rezko 4 h, 91 packets lost
+  towards Rezko). `unattended-upgrades` restarted the service twice (10 and 13 Dec, 06:xx UTC); reboot
+  pending again.
 - 2 Dec (owner: after the in-app update to v0.1.24 the Mac showed a second Dock icon and asked for the
   microphone / Input Monitoring permissions again): **macOS signed with a self-signed certificate** (PR #3,
   merged 2 Dec as 22ff918 together with PR #2, the GitHub Actions v7 / Node 24 update; main CI green; not

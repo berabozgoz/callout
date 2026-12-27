@@ -13,6 +13,10 @@
 //!   band's lower edge, a louder one brought down to its upper edge. A level that is already fine
 //!   is not touched: the first version aimed everything at −23 dBFS, so even loud in-game speech
 //!   on a quiet webcam mic still got +6…+8 dB and was found too loud (CS2 field test, 4 Nov 2026);
+//! - **quiet lift**: speech at the band's lower edge is still the quietest in the room when its
+//!   peaks are low too (listeners kept such players at 200%, Dec 2026). So the gain may go on up
+//!   to `QUIET_TARGET_DB`, but only while the tracked peaks stay below `QUIET_PEAK_DB`. A mic
+//!   whose loud syllables already reach that (the CS2 webcam) gets nothing extra;
 //! - **peaks**: the speech *peak* is tracked too (instant up, slow down) and the gain never
 //!   rises above what keeps those peaks `PEAK_CEIL_DB` below full scale. Speech has a high crest
 //!   factor, so a gain that only follows the RMS would push every loud syllable into the limiter;
@@ -28,6 +32,11 @@
 /// edge leaves room for the crest factor of speech.
 pub const BAND_LOW_DB: f32 = -30.0;
 pub const BAND_HIGH_DB: f32 = -20.0;
+/// Speech with low peaks is raised up to this level (dBFS RMS) instead of only to `BAND_LOW_DB`...
+const QUIET_TARGET_DB: f32 = -24.0;
+/// ...as long as its tracked peaks end up no higher than this (dBFS). The target also applies
+/// inside the band, so speaking more quietly never comes out louder than speaking normally.
+const QUIET_PEAK_DB: f32 = -14.0;
 pub const MIN_GAIN_DB: f32 = -10.0;
 /// Highest gain with noise suppression on, for a mic whose noise floor is unknown or not low;
 /// without noise suppression the room noise between words would be amplified too, so the
@@ -36,15 +45,16 @@ pub const MIN_GAIN_DB: f32 = -10.0;
 pub const MAX_GAIN_DB: f32 = 12.0;
 /// Highest gain for a clean mic (see [`max_gain_for_noise_floor`]). A quiet headset mic can need
 /// more than `MAX_GAIN_DB`: on 30 Nov / 1 Dec a player's gain sat at +12 dB all evening with his
-/// speech still below the band, and the listener turned him up to 200%.
-pub const MAX_GAIN_CLEAN_DB: f32 = 20.0;
+/// speech still below the band, and the listener turned him up to 200%. At +20 dB (v0.1.24) he
+/// reached the band (median +18), which leaves no room for the quiet lift.
+pub const MAX_GAIN_CLEAN_DB: f32 = 26.0;
 /// The ceiling is set so the mic's raw noise floor (before noise suppression) ends up no higher
 /// than this after the gain (dBFS): well below speech at the band's lower edge.
 const NOISE_AFTER_GAIN_DB: f32 = -55.0;
 
 /// Gain ceiling (dB, with noise suppression on) for a mic whose raw noise floor (before noise
 /// suppression) is `raw_floor_db` dBFS: `MAX_GAIN_DB` for a noisy mic (webcam at −42 dBFS), up
-/// to `MAX_GAIN_CLEAN_DB` for a clean one (floor −75 dBFS or lower).
+/// to `MAX_GAIN_CLEAN_DB` for a clean one (floor −81 dBFS or lower).
 pub fn max_gain_for_noise_floor(raw_floor_db: f32) -> f32 {
     (NOISE_AFTER_GAIN_DB - raw_floor_db).clamp(MAX_GAIN_DB, MAX_GAIN_CLEAN_DB)
 }
@@ -263,9 +273,13 @@ impl Agc {
                 } else {
                     0.0
                 };
-                let desired = to_band
-                    .min(PEAK_CEIL_DB - tracked)
-                    .clamp(MIN_GAIN_DB, self.max_gain_db);
+                let to_band = to_band.min(PEAK_CEIL_DB - tracked);
+                let desired = if level < QUIET_TARGET_DB {
+                    to_band.max((QUIET_TARGET_DB - level).min(QUIET_PEAK_DB - tracked))
+                } else {
+                    to_band
+                }
+                .clamp(MIN_GAIN_DB, self.max_gain_db);
                 let alpha = if desired < self.gain_db {
                     self.attack
                 } else if self.active_frames < FAST_START_FRAMES {
@@ -335,18 +349,37 @@ mod tests {
     /// A quiet (webcam-like) speaker: speech RMS ≈ −40 dBFS.
     const QUIET_DB: f32 = -40.0;
 
-    #[test]
-    fn brings_quiet_speech_up_to_the_band() {
+    /// Like `tone`, with a peak at `peak_db` dBFS (real speech has peaks far above its RMS).
+    fn peaky(rms_db: f32, peak_db: f32, phase: &mut f32) -> Vec<f32> {
+        let mut f = tone(rms_db, phase);
+        f[480] = from_db(peak_db);
+        f
+    }
+
+    /// Gain after 10 s of speech at this level and with these peaks.
+    fn settled_gain(rms_db: f32, peak_db: f32, max_gain_db: f32) -> f32 {
         let mut agc = Agc::new();
+        agc.set_max_gain_db(max_gain_db);
+        let mut ph = 0.0;
+        for _ in 0..500 {
+            agc.process(&mut peaky(rms_db, peak_db, &mut ph), true);
+        }
+        agc.gain_db()
+    }
+
+    #[test]
+    fn brings_quiet_speech_up_to_the_quiet_target() {
+        let mut agc = Agc::new();
+        agc.set_max_gain_db(MAX_GAIN_CLEAN_DB);
         let mut ph = 0.0;
         let mut last = Vec::new();
-        for _ in 0..150 {
+        for _ in 0..500 {
             last = tone(QUIET_DB, &mut ph);
             agc.process(&mut last, true);
         }
         let out = rms_db(&last);
-        assert!((out - BAND_LOW_DB).abs() < 2.0, "{out:.1} dBFS");
-        let want = BAND_LOW_DB - QUIET_DB;
+        assert!((out - QUIET_TARGET_DB).abs() < 2.0, "{out:.1} dBFS");
+        let want = QUIET_TARGET_DB - QUIET_DB;
         assert!(
             (agc.gain_db() - want).abs() < 2.0,
             "{:.1} dB",
@@ -356,21 +389,41 @@ mod tests {
 
     #[test]
     fn a_mic_already_in_the_band_is_left_alone() {
-        // Speech already at a comfortable level (the old −23 dBFS target still added gain here).
-        for level in [-29.0, -26.0, -21.0] {
-            let mut agc = Agc::new();
-            let mut ph = 0.0;
-            let mut last = Vec::new();
-            for _ in 0..300 {
-                last = tone(level, &mut ph);
-                agc.process(&mut last, true);
-            }
-            assert!(
-                agc.gain_db().abs() < 0.5,
-                "{level}: {:.1} dB",
-                agc.gain_db()
-            );
-            assert!((rms_db(&last) - level).abs() < 0.5, "{level}");
+        // Speech at a comfortable level, with the peaks of real speech (the old −23 dBFS target
+        // still added gain here). Above the quiet target the peaks do not matter.
+        for (level, peak_db) in [
+            (-29.0, -13.0),
+            (-26.0, -12.0),
+            (-23.0, -20.0),
+            (-21.0, -8.0),
+        ] {
+            let gain = settled_gain(level, peak_db, MAX_GAIN_DB);
+            assert!(gain.abs() < 0.5, "{level}: {gain:.1} dB");
+        }
+    }
+
+    #[test]
+    fn low_peaks_allow_the_quiet_lift_and_high_peaks_do_not() {
+        // A quiet, even headset mic (the player kept at 200%): 6 dB past the band's lower edge.
+        let gain = settled_gain(-47.0, -38.0, MAX_GAIN_CLEAN_DB);
+        assert!((gain - 23.0).abs() < 0.5, "{gain:.1} dB");
+        // In between, the peaks decide: −22 dBFS may go up to −14.
+        let gain = settled_gain(-36.0, -22.0, MAX_GAIN_DB);
+        assert!((gain - 8.0).abs() < 0.5, "{gain:.1} dB");
+        // The webcam that was too loud in CS2: quiet on average, loud peaks. Only to the band
+        // (+2.5: the peak itself adds 0.5 dB to the RMS).
+        let gain = settled_gain(-33.0, -12.0, MAX_GAIN_DB);
+        assert!((gain - 2.5).abs() < 0.3, "{gain:.1} dB");
+    }
+
+    #[test]
+    fn speaking_more_quietly_never_comes_out_louder() {
+        let mut last = f32::NEG_INFINITY;
+        for i in 0..=30 {
+            let level = -50.0 + i as f32;
+            let out = level + settled_gain(level, level + 12.0, MAX_GAIN_CLEAN_DB);
+            assert!(out > last - 0.2, "{level}: {out:.1} after {last:.1} dBFS");
+            last = out;
         }
     }
 
@@ -385,7 +438,7 @@ mod tests {
         assert!(agc.gain_db() > 8.0);
         // The player moves the mic closer: now inside the band, so the boost goes away.
         for _ in 0..300 {
-            let mut f = tone(-25.0, &mut ph);
+            let mut f = tone(-23.0, &mut ph);
             agc.process(&mut f, true);
         }
         assert!(agc.gain_db().abs() < 0.5, "{:.1} dB", agc.gain_db());
@@ -455,7 +508,8 @@ mod tests {
         // Webcam (−42 dBFS floor): stays at the old ceiling.
         assert_eq!(max_gain_for_noise_floor(-42.0), MAX_GAIN_DB);
         assert_eq!(max_gain_for_noise_floor(-70.0), 15.0);
-        assert_eq!(max_gain_for_noise_floor(-75.0), MAX_GAIN_CLEAN_DB);
+        assert_eq!(max_gain_for_noise_floor(-75.0), 20.0);
+        assert_eq!(max_gain_for_noise_floor(-81.0), MAX_GAIN_CLEAN_DB);
         assert_eq!(max_gain_for_noise_floor(-100.0), MAX_GAIN_CLEAN_DB);
     }
 
@@ -480,8 +534,8 @@ mod tests {
     }
 
     #[test]
-    fn clean_quiet_mic_reaches_the_band_with_the_higher_ceiling() {
-        // Speech at −45 dBFS RMS (a quiet headset): +15 dB needed to reach the band.
+    fn clean_quiet_mic_reaches_the_target_with_the_higher_ceiling() {
+        // Speech at −45 dBFS RMS (a quiet headset): +21 dB needed to reach the target.
         let mut agc = Agc::new();
         agc.set_max_gain_db(max_gain_for_noise_floor(-90.0));
         let mut ph = 0.0;
@@ -490,9 +544,13 @@ mod tests {
             f = tone(-45.0, &mut ph);
             agc.process(&mut f, true);
         }
-        assert!((agc.gain_db() - 15.0).abs() < 0.5, "{:.1}", agc.gain_db());
-        assert!((rms_db(&f) - BAND_LOW_DB).abs() < 0.5, "{:.1}", rms_db(&f));
-        // The same mic with the old ceiling stays 3 dB short.
+        assert!((agc.gain_db() - 21.0).abs() < 0.5, "{:.1}", agc.gain_db());
+        assert!(
+            (rms_db(&f) - QUIET_TARGET_DB).abs() < 0.5,
+            "{:.1}",
+            rms_db(&f)
+        );
+        // The same mic with the ceiling for noisy mics stays below the band.
         let mut agc = Agc::new();
         for _ in 0..500 {
             f = tone(-45.0, &mut ph);
@@ -505,7 +563,7 @@ mod tests {
     fn gain_stays_within_limits() {
         let mut agc = Agc::new();
         let mut ph = 0.0;
-        // Very quiet speech: wants +27 dB, gets the ceiling.
+        // Very quiet speech: wants +26 dB, gets the ceiling.
         for _ in 0..500 {
             let mut f = tone(-50.0, &mut ph);
             agc.process(&mut f, true);
