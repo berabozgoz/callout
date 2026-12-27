@@ -19,7 +19,7 @@
   const fail = (e: unknown): UiError => ({ key: "error.generic", vars: { detail: String(e) } });
 
   // ---- state ----
-  let settings = $state<Settings>({ nickname: "", last_invite: "", input_device: null, output_device: null, push_to_talk: false, ptt_shortcut: "", noise_suppression: true, echo_cancellation: true, vad_sensitivity: 0, agc: false, language: null, recent_rooms: [], user_volumes: {}, muted_users: [], join_sound: "chime" });
+  let settings = $state<Settings>({ nickname: "", last_invite: "", input_device: null, output_device: null, push_to_talk: false, ptt_shortcut: "", noise_suppression: true, echo_cancellation: true, vad_sensitivity: 0, agc: true, language: null, recent_rooms: [], user_volumes: {}, muted_users: [], join_sound: "chime" });
   let devices = $state<Device[]>([]);
   let version = $state("");
   let conn = $state<ConnectionState>("disconnected");

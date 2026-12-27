@@ -56,8 +56,8 @@ jobs:
             and drag CallOut into Applications. CallOut is not signed by Apple yet, so the first start is blocked: open
             System Settings → Privacy & Security, scroll down and click "Open Anyway" next to CallOut. (If macOS says the
             app is damaged, run `xattr -cr /Applications/CallOut.app` in Terminal once.) Allow the microphone when asked;
-            for push-to-talk also allow CallOut under Privacy & Security → Input Monitoring. After an in-app update
-            macOS may ask for both again.
+            for push-to-talk also allow CallOut under Privacy & Security → Input Monitoring. Updating from
+            v0.1.24 or older asks for both once more; later updates should keep them.
 
             **For whoever hosts the server:**
             - Linux VPS (x64, e.g. Ubuntu 24.04), as root:

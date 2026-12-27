@@ -481,6 +481,7 @@ items marked **before release** pass.
   **they** run the new version. Field check: see Pending manual tests.
 - **Log upload** is out in v0.1.16 (server updated): ask friends to press "Send log" after a session and read
   the logs over SSH in `/var/lib/callout/logs/`. That is the way to get the field data below.
+- **AGC is on for everyone since v0.1.25** (28 Dec, owner's decision); the next entry is history.
 - **AGC retuned and off by default (unreleased):** after the CS2 test (too loud, both players preferred it
   off) the AGC leaves a mic alone when its speech level is inside a comfort band (−30…−20 dBFS RMS) and only
   raises a quiet one to −30 / lowers a loud one to −20; it ships **off** by default, and settings files from
@@ -619,6 +620,10 @@ items marked **before release** pass.
 
 ## Last session
 
+- 28 Dec (owner: "make AGC automatic for everyone"): **AGC on by default** (v0.1.25). `Settings::agc` defaults to
+  on, and `turn_on_agc_default` turns it on once for existing settings files (new flag `agc_default_on_seen`,
+  replaces `agc_default_off_seen`); a player who switches it off afterwards keeps it off. The switch stays
+  in the settings. Release notes and README: macOS asks for the permissions once more on this update.
 - 28 Dec (owner: "raise the AGC"): **AGC quiet lift** (`callout-audio/src/agc.rs`, not released). Speech is
   now raised up to −24 dBFS RMS (`QUIET_TARGET_DB`) instead of only to the band's edge at −30, as long as the
   tracked peaks end up at or below −14 dBFS (`QUIET_PEAK_DB`); the clean-mic ceiling goes from +20 to +26 dB

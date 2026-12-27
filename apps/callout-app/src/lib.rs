@@ -33,11 +33,10 @@ pub struct Settings {
     pub noise_suppression: bool,
     /// Voice activity sensitivity in dB (0 = default, positive = picks up quieter speech).
     pub vad_sensitivity: f32,
-    /// Automatic gain control on the microphone; off by default (see `agc_default_off_seen`).
+    /// Automatic gain control on the microphone; on by default (see `agc_default_on_seen`).
     pub agc: bool,
-    /// The one-time switch-off of the old AGC default has been applied (see
-    /// `turn_off_old_agc_default`).
-    pub agc_default_off_seen: bool,
+    /// The one-time switch-on of AGC has been applied (see `turn_on_agc_default`).
+    pub agc_default_on_seen: bool,
     /// UI language code (`en`, `tr`, …); `None` follows the system language.
     pub language: Option<String>,
     /// Rooms joined lately (newest first), for one-click rejoin. Rooms are persistent on the server.
@@ -77,9 +76,9 @@ impl Default for Settings {
             ptt_shortcut: String::new(),
             noise_suppression: true,
             vad_sensitivity: 0.0,
-            agc: false,
+            agc: true,
             // `false` so that older files (which lack the field) get the one-time switch-off.
-            agc_default_off_seen: false,
+            agc_default_on_seen: false,
             language: None,
             recent_rooms: Vec::new(),
             installer_language_seen: None,
@@ -205,15 +204,16 @@ fn forget_old_default_ptt_key(s: &mut Settings) -> bool {
     false
 }
 
-/// v0.1.14–v0.1.16 had AGC on by default with a tuning that players found too loud (CS2 field
-/// test, 4 Nov 2026). Turn it off once for settings files from those versions; a player who
-/// switches it on again afterwards keeps it. Returns whether anything changed.
-fn turn_off_old_agc_default(s: &mut Settings) -> bool {
-    if s.agc_default_off_seen {
+/// AGC was off by default in v0.1.17–v0.1.24 (the first tuning was found too loud). Since v0.1.25
+/// it is on for everyone, so quiet players are heard without the others turning them up: turn it on
+/// once for older settings files; a player who switches it off afterwards keeps it off. Returns
+/// whether anything changed.
+fn turn_on_agc_default(s: &mut Settings) -> bool {
+    if s.agc_default_on_seen {
         return false;
     }
-    s.agc = false;
-    s.agc_default_off_seen = true;
+    s.agc = true;
+    s.agc_default_on_seen = true;
     true
 }
 
@@ -340,7 +340,7 @@ fn save_settings(
     // Internal flags are the app's, not the UI's: keep them even if the UI sent an object
     // without them (they would deserialize to their defaults and redo the one-time changes).
     settings.installer_language_seen = old.installer_language_seen;
-    settings.agc_default_off_seen = old.agc_default_off_seen;
+    settings.agc_default_on_seen = old.agc_default_on_seen;
     settings.user_volumes = old.user_volumes;
     settings.muted_users = old.muted_users;
     *state.settings.lock().unwrap() = settings.clone();
@@ -866,7 +866,7 @@ pub fn run() {
                 .unwrap_or_else(|_| PathBuf::from("callout-data"));
             let mut settings = load_settings(&data_dir);
             let mut save_now = forget_old_default_ptt_key(&mut settings);
-            save_now |= turn_off_old_agc_default(&mut settings);
+            save_now |= turn_on_agc_default(&mut settings);
             let _w = create_main_window(app)?;
             // Diagnostic builds only (feature `devtools`): show the UI's console and errors.
             #[cfg(feature = "devtools")]
@@ -1060,7 +1060,7 @@ fn _assert_event_serializable(e: &Event) -> String {
 mod tests {
     use super::{
         effective_gain, forget_old_default_ptt_key, remember_volume, saved_volumes_for, scrub_log,
-        tail_lines, turn_off_old_agc_default, Settings,
+        tail_lines, turn_on_agc_default, Settings,
     };
     use callout_core::Member;
     use std::collections::BTreeMap;
@@ -1156,25 +1156,24 @@ mod tests {
     }
 
     #[test]
-    fn old_agc_default_is_turned_off_once() {
-        // A settings file from v0.1.14–v0.1.16: `agc: true`, no `agc_default_off_seen`.
-        let mut s: Settings = serde_json::from_str(r#"{"nickname":"bera","agc":true}"#).unwrap();
-        assert!(turn_off_old_agc_default(&mut s));
-        assert!(!s.agc && s.agc_default_off_seen);
-        // Switched on again by the player later: kept.
-        s.agc = true;
-        assert!(!turn_off_old_agc_default(&mut s));
-        assert!(s.agc);
-        // A fresh install starts with it off; the flag is set on first start.
-        let mut s = Settings::default();
-        assert!(!s.agc);
-        turn_off_old_agc_default(&mut s);
-        assert!(!s.agc && s.agc_default_off_seen);
-        // A file saved after the switch-off keeps the player's choice.
+    fn agc_is_turned_on_once_for_everyone() {
+        // A settings file from v0.1.17–v0.1.24, where AGC was off by default.
         let mut s: Settings =
-            serde_json::from_str(r#"{"agc":true,"agc_default_off_seen":true}"#).unwrap();
-        assert!(!turn_off_old_agc_default(&mut s));
+            serde_json::from_str(r#"{"nickname":"bera","agc":false,"agc_default_off_seen":true}"#)
+                .unwrap();
+        assert!(turn_on_agc_default(&mut s));
+        assert!(s.agc && s.agc_default_on_seen);
+        // Switched off by the player later: kept, also after a restart.
+        s.agc = false;
+        assert!(!turn_on_agc_default(&mut s));
+        let mut s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(!turn_on_agc_default(&mut s));
+        assert!(!s.agc);
+        // A fresh install starts with it on; the flag is set on first start.
+        let mut s = Settings::default();
         assert!(s.agc);
+        turn_on_agc_default(&mut s);
+        assert!(s.agc && s.agc_default_on_seen);
     }
 
     #[test]

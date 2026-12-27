@@ -56,8 +56,9 @@ If the connection drops, CallOut reconnects on its own and puts you back in your
   a low-quality hands-free mode. A wired or USB mic sounds much better; keep the headset for listening.
 - **Choppy or late audio on Wi-Fi:** use a cable or 5 GHz Wi-Fi if you can.
 - **Mac: nobody hears me / push-to-talk does nothing:** System Settings → Privacy & Security →
-  Microphone (and Input Monitoring for push-to-talk): turn on CallOut. CallOut is not signed by Apple yet,
-  so after an update macOS may ask again, or need CallOut switched off and on again in that list.
+  Microphone (and Input Monitoring for push-to-talk): turn on CallOut. Updating
+  from v0.1.24 or older makes macOS ask once more (or needs CallOut switched off and on again in that
+  list); later updates should keep the permissions.
 - **Logs:** `%APPDATA%\io.github.berabozgoz.callout\logs\callout.log` (Mac:
   `~/Library/Logs/io.github.berabozgoz.callout/callout.log`). While connected, **Send log**
   (bottom left) sends it to the operator of your server, only after you agree: connection quality, audio
