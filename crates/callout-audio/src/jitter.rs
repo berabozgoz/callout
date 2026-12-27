@@ -334,7 +334,7 @@ impl JitterBuffer {
     /// latency this buffer actually added (in a steady stream every packet waits about as long as
     /// the prefill made the first one wait). `None` if no packet of a steady stream was played.
     pub fn take_wait_ms(&mut self) -> Option<f64> {
-        let r = (self.wait_n > 0).then(|| self.wait_sum_ms / self.wait_n as f64);
+        let r = (self.wait_n > 0).then_some(self.wait_sum_ms / self.wait_n as f64);
         self.wait_sum_ms = 0.0;
         self.wait_n = 0;
         r

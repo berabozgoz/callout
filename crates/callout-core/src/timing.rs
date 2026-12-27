@@ -209,7 +209,7 @@ impl FillMeter {
 
     /// Average in ms at `rate` since the previous call; then starts over.
     pub(crate) fn take_ms(&mut self, rate: u32) -> Option<f32> {
-        let r = (self.n > 0).then(|| self.sum as f32 / self.n as f32 * 1000.0 / rate as f32);
+        let r = (self.n > 0).then_some(self.sum as f32 / self.n as f32 * 1000.0 / rate as f32);
         self.sum = 0;
         self.n = 0;
         r
