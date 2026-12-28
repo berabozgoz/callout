@@ -9,7 +9,8 @@
   adaptive jitter (delay-spread estimator + stall resync), VAD preroll/hysteresis/sensitivity, AGC (v0.1.14; retuned to a comfort band and
   off by default in v0.1.17 after the CS2 test). Left: the field checks below. Parts of Phase 4 are done early: in-app updates (signed, verified v0.1.12 → v0.1.13),
   panic logging; code signing (SmartScreen) is not.
-- **Released:** v0.1.24 tagged 2 Dec (jitter spikes expire after 20 s, a silent channel of a stereo mic is
+- **Released:** v0.1.25 (28 Dec): AGC on for everyone, quiet mics raised up to ~6 dB more, first Mac
+  release with a stable (self-signed) signature. v0.1.24 (2 Dec) (jitter spikes expire after 20 s, a silent channel of a stereo mic is
   left out, AGC up to +20 dB on clean mics, Mac window created at a fitting size + compact settings on short
   Mac screens). v0.1.23 (23 Nov): macOS restarts after an in-app update, window not
   resizable, Windows header logo and arrow cursor on the title bar buttons, errors shown to the user are
@@ -23,11 +24,11 @@
   `unattended-upgrades` is on (daily) and sometimes restarts the `callout` service by itself around
   06:xx UTC; last rebooted 27 Dec 22:57 UTC (now kernel 7.0.0-1020-oracle, no reboot pending). Check `/var/run/reboot-required` now and then. Details in `CLAUDE.local.md`; update with `install.sh` (see Workflow).
 - **macOS app (released in v0.1.20, 11 Nov):** universal DMG (Apple Silicon + Intel, macOS 11+), outside the
-  App Store, ad-hoc signed (no Apple Developer ID; users click "Open Anyway" once, and macOS may drop the
-  microphone / Input Monitoring permission on every update). Push-to-talk via a listen-only Quartz event
+  App Store, self-signed since v0.1.25 (no Apple Developer ID; users click "Open Anyway" once; the
+  permissions are asked once more on the update to v0.1.25 and should then stay). Push-to-talk via a listen-only Quartz event
   tap, audio thread at QoS user-interactive, in-app updates through the same `latest.json`. Tested on the
   owner's 2014 MacBook Air (Intel, macOS 11.7.11); no Apple Silicon Mac yet.
-- **Unreleased:** the AGC quiet lift (28 Dec, app only) and the macOS signing on `main`. No release since v0.1.21 changed the server or protocol, so the
+- **Unreleased:** nothing. No release since v0.1.21 changed the server or protocol, so the
   server stays on v0.1.21.
 - **Everything is English** (code, docs, logs, commits); the UI is localized in 11 languages (`ui/src/i18n/`,
   English is the source; add keys to every dictionary, the `Messages` type enforces it).
@@ -120,7 +121,7 @@ items marked **before release** pass.
       carried over, not a fresh judgement. **28 Dec: owner still at 200% after a 1 h 43 min call on 27 Dec**,
       and Hallobadi is saved at 200% too (200% is the slider's maximum), see "Last session". Open: set Rezko back to 100% in a session with v0.1.24+ and
       listen (the ~+6 dB from the new ceiling is what the 200% gave); also is the limiter audible.
-- [ ] **AGC quiet lift** (unreleased, 28 Dec): after Rezko and Hallobadi update (AGC on), bera sets both
+- [ ] **AGC quiet lift + AGC on by default** (v0.1.25): after Rezko and Hallobadi update (AGC on), bera sets both
       back to **100%** and listens: as loud as the others? Their `agc` lines should show more gain than on
       v0.1.24 (Rezko median +18 → ~+24, Hallobadi ~+7 → ~+12) and hardly any `limited_frames`. The others
       should not find bera louder than before, also when speaking up in a game (the CS2 complaint).
@@ -429,8 +430,7 @@ items marked **before release** pass.
 ## Next
 
 **Start here next session** (pick with the owner):
-- **AGC quiet lift (28 Dec, not released):** release it when the owner asks (v0.1.25, also the first signed
-  Mac release), have Rezko and Hallobadi update, then the field check in "Pending manual tests". If it is
+- **AGC quiet lift (released in v0.1.25, 28 Dec):** have Rezko and Hallobadi update, then the field check in "Pending manual tests". If it is
   still not enough: slider up to 300–400% (the engine takes 4.0).
 - batayta should delete the old v0.1.6 copy.
 - **From the 7–14 Dec logs (see "Last session"):** (a) Rezko is still at 200% on bera's side, but that is
@@ -620,11 +620,21 @@ items marked **before release** pass.
 
 ## Last session
 
+- 28 Dec (owner: "release for PC and Mac, with what's new"): **v0.1.25 released** (tag on e995943, Release run
+  52191656978 green on the second attempt). Assets: installer + `.sig`, portable exe, universal DMG, Mac updater
+  bundle + `.sig`, both servers; `latest.json` 0.1.25 with signed Windows and macOS entries; the Mac app has
+  the certificate identity (`certificate leaf = H"e378…"`), signature valid. "What's new" was put on top of
+  the release text by hand (`gh release edit`), the workflow only writes the install guide. No server or
+  protocol change, server not updated. Not tried yet: the in-app update to 0.1.25 on either system.
+  On the way: CI moved to Rust 1.101 (local: 1.99), whose Clippy flagged three old spots (fixed, no change in
+  behaviour); it also warns, without failing, about unused manifest entries (`workspace.package.repository`,
+  `ringbuf` in callout-audio, `tracing` in callout-input). GitHub had no free Mac runner twice ("not acquired
+  by Runner"): `gh run rerun <id> --failed` was enough.
 - 28 Dec (owner: "make AGC automatic for everyone"): **AGC on by default** (v0.1.25). `Settings::agc` defaults to
   on, and `turn_on_agc_default` turns it on once for existing settings files (new flag `agc_default_on_seen`,
   replaces `agc_default_off_seen`); a player who switches it off afterwards keeps it off. The switch stays
   in the settings. Release notes and README: macOS asks for the permissions once more on this update.
-- 28 Dec (owner: "raise the AGC"): **AGC quiet lift** (`callout-audio/src/agc.rs`, not released). Speech is
+- 28 Dec (owner: "raise the AGC"): **AGC quiet lift** (`callout-audio/src/agc.rs`, released in v0.1.25). Speech is
   now raised up to −24 dBFS RMS (`QUIET_TARGET_DB`) instead of only to the band's edge at −30, as long as the
   tracked peaks end up at or below −14 dBFS (`QUIET_PEAK_DB`); the clean-mic ceiling goes from +20 to +26 dB
   (raw floor ≤ −81 dBFS). The target also holds inside the band: giving the extra gain only below −30, as
